@@ -1,0 +1,143 @@
+name: Build FerroOS for ZTE F7615UV3b (zte_f7615uv3b)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ferro-l1940mt2f-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Free disk space
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android \
+            /opt/hostedtoolcache/CodeQL /usr/local/.ghcup /opt/google/chrome \
+            /opt/microsoft /usr/local/share/boost /usr/local/share/powershell 2>/dev/null || true
+          sudo apt-get clean
+          df -h .
+          free -h
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y \
+            ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler file flex gawk gettext \
+            git gnutls-dev gperf haveged help2man intltool kmod libelf-dev libglib2.0-dev \
+            libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev libncurses-dev libpython3-dev \
+            libreadline-dev libssl-dev libtool libyaml-dev libz-dev lld llvm mkisofs \
+            ninja-build openssl p7zip p7zip-full patch pkgconf python3 python3-nacl \
+            libjson-c-dev python3-docutils python3-pyelftools qemu-utils re2c rsync \
+            scons squashfs-tools subversion swig texinfo uglifyjs upx-ucl unzip wget \
+            xmlto xxd xz-utils zlib1g-dev zstd
+
+      - name: Install Go bootstrap
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.6'
+          cache: false
+
+      - name: Prepare Rust cross target
+        run: |
+          set -euo pipefail
+          rustup target add aarch64-unknown-linux-musl
+          rustc --version
+          cargo --version
+
+      - name: Configure F7615UV3b build
+        run: |
+          set -euo pipefail
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+          cp configs/l1940mt2f-ferroos-25.12.defconfig .config
+          go_root=$(go env GOROOT)
+          {
+            printf 'CONFIG_GOLANG_EXTERNAL_BOOTSTRAP_ROOT="%s"\n' "$go_root"
+            echo 'CONFIG_SIGNED_PACKAGES=y'
+            echo '# CONFIG_BUILDBOT is not set'
+            echo '# CONFIG_PACKAGE_kmod-tun is not set'
+          } >> .config
+          make defconfig
+          for option in \
+            TARGET_zte \
+            TARGET_zte_zx279133 \
+            TARGET_zte_zx279133_DEVICE_zte_f7615uv3b \
+            TARGET_DEVICE_zte_zx279133_DEVICE_zte_f7615uv3b \
+            SIGNED_PACKAGES \
+            USE_APK \
+            PACKAGE_kmod-mt7915e \
+            PACKAGE_kmod-mt7916-firmware \
+            PACKAGE_zte-wlan-caldata \
+            PACKAGE_kmod-npu-tun \
+            PACKAGE_zte-core \
+            PACKAGE_ferro-web; do
+            if ! grep -Fxq "CONFIG_$option=y" .config; then
+              echo "::error::Missing CONFIG_$option"
+              grep -n "${option#*_}" .config | head -5 || true
+              exit 1
+            fi
+          done
+          count=$(grep -c '^CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_.*=y$' .config)
+          test "$count" -eq 1 || { echo "::error::Expected exactly 1 zte device, got $count"; exit 1; }
+          if grep -Eq '^CONFIG_(ALL_KMODS|BUILDBOT|TARGET_PER_DEVICE_ROOTFS|PACKAGE_kmod-tun)=[ym]$' .config; then
+            echo "::error::Incompatible release configuration"
+            exit 1
+          fi
+          echo "--- selected device / wifi / zte packages ---"
+          grep -E '^CONFIG_(TARGET_DEVICE_zte|PACKAGE_kmod-mt7915e|PACKAGE_kmod-mt7916|PACKAGE_kmod-mt7996e|PACKAGE_kmod-zte-zx279201|PACKAGE_zte-miniolt|PACKAGE_zte-wlan-caldata|PACKAGE_zte-core|PACKAGE_ferro-web)=' .config || true
+          make download -j8
+
+      - name: Generate ephemeral APK signing key
+        run: |
+          set -euo pipefail
+          umask 077
+          openssl ecparam -name prime256v1 -genkey -noout -out "$RUNNER_TEMP/apk-sec.pem"
+          openssl ec -in "$RUNNER_TEMP/apk-sec.pem" -pubout -out "$RUNNER_TEMP/apk-pub.pem" 2>/dev/null
+
+      - name: Build firmware
+        run: |
+          set -euo pipefail
+          jobs=$(nproc)
+          if (( jobs > 4 )); then jobs=4; fi
+          make -j"$jobs" BUILD_KEY_APK_SEC="$RUNNER_TEMP/apk-sec.pem" \
+            || make -j1 V=s BUILD_KEY_APK_SEC="$RUNNER_TEMP/apk-sec.pem"
+
+      - name: Collect artifacts
+        run: |
+          set -euo pipefail
+          BIN=bin/targets/zte/zx279133
+          ls -l "$BIN"
+          rm -rf "$RUNNER_TEMP/out"
+          mkdir -p "$RUNNER_TEMP/out"
+          find "$BIN" -maxdepth 1 -type f \( -name '*f7615uv3b*' -o -name '*.manifest' \) -exec cp -a {} "$RUNNER_TEMP/out/" \;
+          test -n "$(ls "$RUNNER_TEMP/out"/*f7615uv3b*sysupgrade* 2>/dev/null || true)"
+          (cd "$RUNNER_TEMP/out" && sha256sum * > SHA256SUMS.txt)
+          ls -l "$RUNNER_TEMP/out"
+
+      - name: Upload firmware artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ferroos-l1940mt2f
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
