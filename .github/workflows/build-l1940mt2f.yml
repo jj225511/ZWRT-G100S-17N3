@@ -81,7 +81,6 @@ jobs:
             TARGET_zte \
             TARGET_zte_zx279133 \
             TARGET_zte_zx279133_DEVICE_zte_f7615uv3b \
-            TARGET_DEVICE_zte_zx279133_DEVICE_zte_f7615uv3b \
             SIGNED_PACKAGES \
             USE_APK \
             PACKAGE_kmod-mt7915e \
@@ -96,14 +95,14 @@ jobs:
               exit 1
             fi
           done
-          count=$(grep -c '^CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_.*=y$' .config)
+          count=$(grep -c '^CONFIG_TARGET_zte_zx279133_DEVICE_.*=y$' .config)
           test "$count" -eq 1 || { echo "::error::Expected exactly 1 zte device, got $count"; exit 1; }
           if grep -Eq '^CONFIG_(ALL_KMODS|BUILDBOT|TARGET_PER_DEVICE_ROOTFS|PACKAGE_kmod-tun)=[ym]$' .config; then
             echo "::error::Incompatible release configuration"
             exit 1
           fi
           echo "--- selected device / wifi / zte packages ---"
-          grep -E '^CONFIG_(TARGET_DEVICE_zte|PACKAGE_kmod-mt7915e|PACKAGE_kmod-mt7916|PACKAGE_kmod-mt7996e|PACKAGE_kmod-zte-zx279201|PACKAGE_zte-miniolt|PACKAGE_zte-wlan-caldata|PACKAGE_zte-core|PACKAGE_ferro-web)=' .config || true
+          grep -E '^CONFIG_(TARGET_zte_zx279133_DEVICE_|PACKAGE_kmod-mt7915e|PACKAGE_kmod-mt7916|PACKAGE_kmod-mt7996e|PACKAGE_kmod-zte-zx279201|PACKAGE_zte-miniolt|PACKAGE_zte-wlan-caldata|PACKAGE_zte-core|PACKAGE_ferro-web|PACKAGE_wpad-openssl)=' .config || true
           make download -j8
 
       - name: Generate ephemeral APK signing key
