@@ -109,16 +109,16 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          openssl ecparam -name prime256v1 -genkey -noout -out "$RUNNER_TEMP/apk-sec.pem"
-          openssl ec -in "$RUNNER_TEMP/apk-sec.pem" -pubout -out "$RUNNER_TEMP/apk-pub.pem" 2>/dev/null
+          openssl ecparam -name prime256v1 -genkey -noout -out private-key.pem
+          openssl ec -in private-key.pem -pubout -out public-key.pem 2>/dev/null
+          test -s private-key.pem
 
       - name: Build firmware
         run: |
           set -euo pipefail
           jobs=$(nproc)
           if (( jobs > 4 )); then jobs=4; fi
-          make -j"$jobs" BUILD_KEY_APK_SEC="$RUNNER_TEMP/apk-sec.pem" \
-            || make -j1 V=s BUILD_KEY_APK_SEC="$RUNNER_TEMP/apk-sec.pem"
+          make -j"$jobs" || make -j1 V=s
 
       - name: Collect artifacts
         run: |
